@@ -76,14 +76,14 @@ impl TreeSitterGrammarsManager {
     pub fn install(&mut self, git_repo_https_url: &str) -> Result<PathBuf, String> {
         // Only clone the repository if it is not already present
         // Note: we consider 2 repositories with the name folder name to be equivalent for now
-        let repos_name =
-            GitRepos::validate_and_extract_repos_name_from_https_url(git_repo_https_url)?;
+        let repos_name = GitRepos::validate_and_extract_repos_name(git_repo_https_url)?;
         let repos =
             match GitRepos::from_existing_folder(&self.final_grammars_folder.join(&repos_name)) {
                 Ok(repos) => repos,
                 Err(_) => GitRepos::from_clone(
                     git_repo_https_url,
                     &self.final_grammars_folder,
+                    None,
                     Some(1),
                     true,
                 )?,

@@ -23,7 +23,7 @@ pub fn clone_mdn_content() -> PathBuf {
     let path = PathBuf::from("target");
     let repos_path = path.join("content");
     if !repos_path.exists() {
-        GitRepos::from_clone(MDN_GIT_REPOSITORY, &path, Some(1), true).unwrap();
+        GitRepos::from_clone(MDN_GIT_REPOSITORY, &path, None, Some(1), true).unwrap();
     }
     repos_path
 }
@@ -88,6 +88,7 @@ pub fn generate_large_markdown_with_codes(
         GitRepos::from_clone(
             CODE_SNIPPETS_REPOS,
             &repos_folder.parent().unwrap().to_path_buf(),
+            None,
             Some(1),
             true,
         )

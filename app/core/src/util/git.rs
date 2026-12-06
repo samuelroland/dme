@@ -57,10 +57,14 @@ impl GitRepos {
     pub fn from_clone(
         git_clone_url: &str,
         base_directory: &PathBuf,
+        destination_folder_name: Option<String>,
         only_latest_commits: Option<usize>,
         single_branch: bool,
     ) -> Result<Self, String> {
         let mut args: Vec<String> = vec!["clone".to_owned(), git_clone_url.to_owned()];
+        if let Some(defined_folder) = destination_folder_name {
+            args.push(defined_folder);
+        }
         if let Some(count) = only_latest_commits {
             args.push("--depth".to_string());
             args.push(count.to_string())
@@ -189,6 +193,7 @@ mod tests {
             "not a valid URL",
             &get_unique_tests_subfolder(),
             None,
+            None,
             false
         )
         .is_err());
@@ -198,7 +203,7 @@ mod tests {
     #[ignore = "This test only work in serial mode and is slow"]
     fn test_from_clone_with_valid_link() {
         let tests_folder = &get_unique_tests_subfolder();
-        let repos = GitRepos::from_clone(REAL_GIT_REPO, tests_folder, None, false).unwrap();
+        let repos = GitRepos::from_clone(REAL_GIT_REPO, tests_folder, None, None, false).unwrap();
 
         assert_eq!(tests_folder.join("cloneme"), *repos.path());
         assert!(repos.path().exists());
@@ -215,7 +220,7 @@ mod tests {
     #[ignore = "This test only work in serial mode and is slow"]
     fn test_from_existing_folder_with_git_repos_works() {
         let tests_folder = &get_unique_tests_subfolder();
-        GitRepos::from_clone(REAL_GIT_REPO, tests_folder, None, false).unwrap();
+        GitRepos::from_clone(REAL_GIT_REPO, tests_folder, None, None, false).unwrap();
 
         let new_repos = GitRepos::from_existing_folder(&tests_folder.join("cloneme")).unwrap();
         assert!(new_repos.is_remote().unwrap());
@@ -231,6 +236,7 @@ mod tests {
             "https://github.com/tree-sitter/tree-sitter-css",
             tests_folder,
             None,
+            None,
             false,
         )
         .unwrap();
@@ -242,6 +248,7 @@ mod tests {
         GitRepos::from_clone(
             "https://github.com/tree-sitter/tree-sitter-css",
             tests_folder,
+            None,
             Some(1),
             true,
         )
@@ -258,7 +265,7 @@ mod tests {
     #[ignore = "This test only work in serial mode and is slow"]
     fn test_pull_works() {
         let tests_folder = &get_unique_tests_subfolder();
-        let repos = GitRepos::from_clone(REAL_GIT_REPO, tests_folder, None, true).unwrap();
+        let repos = GitRepos::from_clone(REAL_GIT_REPO, tests_folder, None, None, true).unwrap();
         assert!(repos.path().join("newfile").exists());
         assert!(!repos.pull().unwrap()); // nothing to pull !
                                          // Destroy latest commit with its changes to simulate a not update repos that needs to be pull
