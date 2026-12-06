@@ -1,5 +1,6 @@
 /// Security testing, internally to allow access of pub(crate) functions
 #[cfg(test)]
+#[cfg(feature = "colored_code")]
 mod tests {
     use crate::{
         highlight_code,
