@@ -1,6 +1,5 @@
-use std::{env::current_dir, path::PathBuf, process::Output, sync::LazyLock};
-
 use regex::Regex;
+use std::{env::current_dir, path::PathBuf, process::Output, sync::LazyLock};
 
 use crate::util::cmd::command_new;
 
@@ -9,11 +8,19 @@ use crate::util::cmd::command_new;
 pub struct GitRepos {
     path: PathBuf,
 }
-
 static GIT_CLONE_HTTPS_LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     // Note: the +? after repos name is important to be non greedy and not take a possible .git
     // afterwards so the group 4 can be used as a way to extract the name
-    Regex::new(r#"^https://(([a-z0-9-]+\.)+[a-z0-9-]+)/([a-z0-9-]+)/([a-z0-9-_.]+?)(\.git)?$"#)
+    Regex::new(
+        r#"^https?://([A-Za-z0-9_@]+)?((localhost(:\d{1,5})?)|(([a-z0-9-]+\.)+[a-z0-9-]+))/([A-Za-z0-9._-]+)/([A-Za-z0-9-_.]+(\.git)?)$"#,
+    )
+    .expect("GIT_CLONE_HTTPS_LINK_REGEX failed to compile")
+});
+
+static GIT_CLONE_SSH_LINK_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    // Note: the +? after repos name is important to be non greedy and not take a possible .git
+    // afterwards so the group 4 can be used as a way to extract the name
+    Regex::new(r#"^(ssh://)?git@((localhost(:\d{1,5})?)/|(([a-z0-9-]+\.)+[a-z0-9-]+):)([A-Za-z0-9._-]+)/([A-Za-z0-9-_.]+?)(\.git)?$"#)
         .expect("GIT_CLONE_HTTPS_LINK_REGEX failed to compile")
 });
 
@@ -65,8 +72,7 @@ impl GitRepos {
         // be owned first to exist long enough
         let args_ref = args.iter().map(|e| e.as_ref()).collect();
         let output = Self::run_git_cmd(&args_ref, base_directory)?;
-        let grammar_folder_name =
-            Self::validate_and_extract_repos_name_from_https_url(git_clone_url)?;
+        let grammar_folder_name = Self::validate_and_extract_repos_name(git_clone_url)?;
         if output.status.success() {
             Ok(GitRepos {
                 path: base_directory.join(grammar_folder_name),
@@ -112,14 +118,25 @@ impl GitRepos {
 
     /// Given a git clone link like "https://codeberg.org/samuelroland/productivity",
     /// make sure the link is valid and extract the name "productivity"
-    pub fn validate_and_extract_repos_name_from_https_url(url: &str) -> Result<String, String> {
-        Ok(GIT_CLONE_HTTPS_LINK_REGEX
-            .captures(url)
-            .ok_or_else(|| "Given URL not a valid HTTPS git clone URL".to_string())?
-            .get(4)
-            .expect("Error, no group 4 in regex for GIT_CLONE_HTTPS_LINK_REGEX")
-            .as_str()
-            .to_string())
+    pub fn validate_and_extract_repos_name(url: &str) -> Result<String, String> {
+        if let Some(matches) = GIT_CLONE_HTTPS_LINK_REGEX.captures(url) {
+            let repo_name = matches
+                .get(8)
+                .expect("Error, no group 7 in regex for GIT_CLONE_HTTPS_LINK_REGEX")
+                .as_str();
+            Ok(repo_name
+                .strip_suffix(".git")
+                .unwrap_or(repo_name)
+                .to_string())
+        } else if let Some(matches) = GIT_CLONE_SSH_LINK_REGEX.captures(url) {
+            Ok(matches
+                .get(8)
+                .expect("Error, no group 5 in regex for GIT_CLONE_HTTPS_LINK_REGEX")
+                .as_str()
+                .to_string())
+        } else {
+            Err("Not a valid Git clone HTTPS or SSH URL".to_string())
+        }
     }
 
     /// Run a git commands with given args and exec_directory in which the command will be ran
@@ -249,34 +266,92 @@ mod tests {
         assert!(!repos.path().join("newfile").exists());
         assert!(repos.pull().unwrap()); // some commits were pull as it returns true
     }
-
     #[test]
     fn test_extract_repos_name_from_https_url() {
-        assert_eq!(
-            GitRepos::validate_and_extract_repos_name_from_https_url(
-                "https://codeberg.org/samuelroland/productivity"
-            )
-            .unwrap(),
-            "productivity".to_string()
+        let passing = vec![
+            // Make sure it supports dashes and capital cases
+            (
+                "https://github.com/HEIG-VD-Delibay/PRG1_Recueil_Exercices",
+                "PRG1_Recueil_Exercices",
+            ),
+            // GitLab supports underscores for usernames! This is not the case of GitHub
+            // https://docs.gitlab.com/user/profile/#change-your-username
+            (
+                "https://gitlab.com/yep_la-nice.com/soo-cool-here.org",
+                "soo-cool-here.org",
+            ),
+            // Private repository accessible via a Private Access Token
+            (
+                "https://github_pat_2342342ASDFBWERKJAS_FHWKREJasdfHawerHASDFHWErAhrAsdf@github.com/org/repo.git",
+                "repo",
+            ),
+            (
+                "http://localhost:8000/samuelroland/productivity",
+                "productivity",
+            ),
+            (
+                "https://codeberg.org/samuelroland/productivity",
+                "productivity",
+            ),
+            (
+                "https://github.com/tree-sitter/tree-sitter-rust.git",
+                "tree-sitter-rust",
+            ),
+        ];
+        for (link, name) in passing {
+            assert_eq!(
+                GitRepos::validate_and_extract_repos_name(link),
+                Ok(name.to_string()),
+                "Failed to validate {link}"
+            );
+        }
+
+        assert!(
+            GitRepos::validate_and_extract_repos_name("https://github.com/tree-sitter").is_err()
         );
-        assert_eq!(
-            GitRepos::validate_and_extract_repos_name_from_https_url(
-                "https://github.com/tree-sitter/tree-sitter-rust.git"
-            )
-            .unwrap(),
-            "tree-sitter-rust".to_string()
-        );
-        assert!(GitRepos::validate_and_extract_repos_name_from_https_url(
-            "git@github.com:samuelroland/cloneme.git" // valid url but not https form
-        )
-        .is_err());
-        assert!(GitRepos::validate_and_extract_repos_name_from_https_url(
-            "https://github.com/tree-sitter"
-        )
-        .is_err());
-        assert!(GitRepos::validate_and_extract_repos_name_from_https_url("blabl").is_err());
-        assert!(GitRepos::validate_and_extract_repos_name_from_https_url(
+        assert!(GitRepos::validate_and_extract_repos_name("blabl").is_err());
+        assert!(GitRepos::validate_and_extract_repos_name(
             "https://github.com/tree-sitter/tree-sitter-rust.git$243536"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn test_extract_repos_name_from_ssh_url() {
+        let passing = vec![
+            // Make sure it supports dashes and capital cases
+            (
+                "git@github.com:HEIG-VD-Delibay/PRG1_Recueil_Exercices.git",
+                "PRG1_Recueil_Exercices",
+            ),
+            // GitLab supports underscores for usernames! This is not the case of GitHub
+            // https://docs.gitlab.com/user/profile/#change-your-username
+            (
+                "git@gitlab.com:yep_la-nice.com/soo-cool-here.org",
+                "soo-cool-here.org",
+            ),
+            (
+                "ssh://git@localhost:2222/samuelroland/productivity",
+                "productivity",
+            ),
+            ("git@codeberg.org:samuelroland/productivity", "productivity"),
+            (
+                "https://github.com/tree-sitter/tree-sitter-rust.git",
+                "tree-sitter-rust",
+            ),
+        ];
+        for (link, name) in passing {
+            assert_eq!(
+                GitRepos::validate_and_extract_repos_name(link),
+                Ok(name.to_string()),
+                "Failed to validate {link}"
+            );
+        }
+
+        assert!(GitRepos::validate_and_extract_repos_name("git@github.com/tree-sitter").is_err());
+        assert!(GitRepos::validate_and_extract_repos_name("git@").is_err());
+        assert!(GitRepos::validate_and_extract_repos_name(
+            "git@github.com/tree-sitter/yep$$242$2/&%ç"
         )
         .is_err());
     }
